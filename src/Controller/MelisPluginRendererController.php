@@ -204,11 +204,15 @@ class MelisPluginRendererController extends MelisAbstractActionController
             ]);
         }
 
+        // Mutation de la session d'édition : POST + jeton CSRF exigés.
+        if ($deny = $this->denyBadDndCsrf()) { return $deny; }
+
         $success = false;
         $dndHtml = '';
-        $pageId = $this->params()->fromQuery('pageId');
-        $dndId = $this->params()->fromQuery('dndId');
-        $addAction = $this->params()->fromQuery('addAction', false);
+        // POST, repli query pour compatibilité.
+        $pageId = $this->params()->fromPost('pageId', $this->params()->fromQuery('pageId'));
+        $dndId = $this->params()->fromPost('dndId', $this->params()->fromQuery('dndId'));
+        $addAction = $this->params()->fromPost('addAction', $this->params()->fromQuery('addAction', false));
 
         $viewRender = $this->getServiceManager()->get('ViewRenderer');
         $dndPlugin = $this->MelisFrontDragDropZonePlugin();
@@ -271,6 +275,9 @@ class MelisPluginRendererController extends MelisAbstractActionController
             ]);
         }
 
+        // Mutation de la session d'édition : POST + jeton CSRF exigés.
+        if ($deny = $this->denyBadDndCsrf()) { return $deny; }
+
         $success = true;
         $pageId = $this->params()->fromPost('pageId');
         $dndId = $this->params()->fromPost('dndId');
@@ -296,6 +303,9 @@ class MelisPluginRendererController extends MelisAbstractActionController
             ]);
         }
 
+        // Mutation de la session d'édition : POST + jeton CSRF exigés.
+        if ($deny = $this->denyBadDndCsrf()) { return $deny; }
+
         $success = true;
 
         $dndIds = $this->params()->fromPost('dndIds');
@@ -318,5 +328,55 @@ class MelisPluginRendererController extends MelisAbstractActionController
         return new JsonModel([
             'success' => $success,
         ]);
+    }
+
+    /**
+     * Contrôle CSRF des routes /dnd-* : POST + même origine + jeton exigés. Le jeton arrive en
+     * champ POST `melis_csrf` (joint par dynamic-dragndrop.js).
+     */
+    private function denyBadDndCsrf()
+    {
+        $request = $this->getRequest();
+
+        if (! $request->isPost()) {
+            return new JsonModel(['success' => false, 'errors' => 'POST required']);
+        }
+
+        // Même origine : Origin (envoyé par tout navigateur moderne sur un POST cross-site),
+        // sinon Referer. Aucun des deux = refus.
+        $headers  = $request->getHeaders();
+        $self     = $headers->get('Host') ? trim((string) $headers->get('Host')->getFieldValue()) : '';
+        $selfHost = preg_replace('/:\d+$/', '', $self);
+        $originOk = false;
+        foreach (['Origin', 'Referer'] as $name) {
+            $header = $headers->get($name);
+            if (! $header) {
+                continue;
+            }
+            $value = trim((string) $header->getFieldValue());
+            if ($value === '' || $value === 'null') {
+                continue;
+            }
+            $host = parse_url($value, PHP_URL_HOST);
+            if (empty($host)) {
+                continue;
+            }
+            $originOk = (strcasecmp($host, $selfHost) === 0) || (strcasecmp($host, $self) === 0);
+            break;
+        }
+        if (! $originOk) {
+            return new JsonModel(['success' => false, 'errors' => 'Invalid origin']);
+        }
+
+        $token = \MelisCore\Service\MelisCoreCsrfService::getToken();
+        if ($token !== '') {
+            $header    = $headers->get(\MelisCore\Service\MelisCoreCsrfService::HEADER_NAME);
+            $submitted = $header ? $header->getFieldValue() : $request->getPost(\MelisCore\Service\MelisCoreCsrfService::FIELD_NAME);
+            if (! \MelisCore\Service\MelisCoreCsrfService::isValid($submitted)) {
+                return new JsonModel(['success' => false, 'errors' => 'Invalid CSRF token']);
+            }
+        }
+
+        return null;
     }
 }
